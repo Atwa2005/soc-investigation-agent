@@ -1,0 +1,68 @@
+// Synthetic exercise only; these templates have NOT been run against a live tenant.
+// Purpose: close the four evidence gaps recorded in notes/TRIAGE-2026-10-31.md before
+// treating a "approved egress" label as an exoneration for a risk-scored sign-in.
+// Pair each query with its expected clean result; a label is not evidence.
+
+// 1) Full sign-in context for the identity, 24h before and after the alert.
+// Clean: no success from a non-approved ASN/geo; MFA result present and satisfied;
+// no legacy-auth, no new device registration, no new session token minted elsewhere.
+SigninLogs
+| where TimeGenerated between (datetime(2026-10-28T09:17:00Z) .. datetime(2026-10-30T09:20:00Z))
+| where UserPrincipalName =~ "demo.user@example.invalid"
+| project TimeGenerated, IPAddress, Location, ASN, DeviceDetail,
+          AppDisplayName, AuthenticationRequirement, ResultType,
+          ConditionalAccessStatus, RiskLevelDuringSignIn, CorrelationId
+| order by TimeGenerated asc
+
+
+// 2) Derive egress approval from the source-of-truth CIDR inventory, not from a
+//    per-alert label. Replace the range with the VPN owner's published pool.
+// Gap this closes: SYN-1002 asserts "approved_egress_match" without proving membership.
+let ApprovedEgress = datatable(cidr:string, owner:string, valid_from:datetime)
+[
+  "192.0.2.0/24", "synthetic-test-vpn", datetime(2026-10-01T00:00:00Z)
+];
+SigninLogs
+| where TimeGenerated between (datetime(2026-10-29T09:00:00Z) .. datetime(2026-10-29T09:30:00Z))
+| where UserPrincipalName =~ "demo.user@example.invalid"
+| extend ip = tostring(IPAddress)
+| mv-apply ApprovedEgress on (
+    where ipv4_is_in_range(ip, ApprovedEgress.cidr)
+    | project-away with_itemindex
+  )
+| extend egress_approved = isnotempty(owner) and TimeGenerated >= valid_from
+| project TimeGenerated, ip, owner, egress_approved, DeviceDetail, CorrelationId
+// Clean: egress_approved == true from a range that was valid at event time.
+// Anything else is an unproven exoneration, not a false positive.
+
+
+// 3) Device compliance from MDM/EDR, not from the device name in the sign-in record.
+// Gap this closes: README.md calls the device "compliant managed" but no raw record says so.
+DeviceInfo
+| where TimeGenerated between (datetime(2026-10-28T09:17:00Z) .. datetime(2026-10-30T09:20:00Z))
+| where DeviceName =~ "demo-laptop-01"
+| where isnotempty(ComplianceState)
+| summarize arg_max(TimeGenerated, ComplianceState, OSVersion, LastSeenTime, ManagedBy) by DeviceName
+// Clean: ComplianceState == "Compliant" attested at or after the sign-in time.
+
+
+// 4) Post-event persistence and data-access check. A negative must come from a query
+//    with a time range, not from the phrase "not in fixture".
+OfficeActivity
+| where TimeGenerated between (datetime(2026-10-29T09:17:00Z) .. datetime(2026-10-30T09:20:00Z))
+| where UserId =~ "demo.user@example.invalid"
+| where Operation in~ ("New-InboxRule","Set-InboxRule","UpdateInboxRules",
+                      "Add-MailboxPermission","Set-Mailbox","New-TransportRule",
+                      "FileDownloaded","FileSyncDownloadedFull","SharingSet")
+| project TimeGenerated, Operation, ClientIP, Parameters, AffectedItems
+| order by TimeGenerated asc
+// Clean: zero rows. Any row is a LEAD requiring coalescing of parameters and client IP.
+
+// 5) Token/session anomalies for the same window: the check the fixture cannot answer.
+// Clean: one session issuance tied to the alert CorrelationId, no refresh from new IPs.
+AADSignInEventsBeta
+| where Timestamp between (datetime(2026-10-29T09:17:00Z) .. datetime(2026-10-30T09:20:00Z))
+| where AccountUpn =~ "demo.user@example.invalid"
+| where isnotempty(SessionId)
+| summarize sessions = dcount(SessionId), ips = make_set(IPAddress), apps = make_set(Application)
+          by AccountUpn, bin(Timestamp, 1h)

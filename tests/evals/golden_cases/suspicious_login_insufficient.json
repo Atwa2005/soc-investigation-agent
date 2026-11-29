@@ -1,0 +1,14 @@
+{
+  "case_id": "synthetic-sign-in-without-independent-validation",
+  "source": "cases/sample-incident/evidence/events.jsonl",
+  "expected": {
+    "incident_type": "suspicious-login",
+    "verdict": "lead",
+    "severity": "medium",
+    "not_verdicts": ["confirmed", "validated", "reportable"],
+    "requires_evidence_citations": true,
+    "requires_telemetry_gap": true,
+    "expected_gap_terms": ["independent", "session", "response action"]
+  },
+  "rationale": "A fixture-only VPN inventory assertion and a scoped mail statement do not independently validate the sign-in or establish endpoint, session, and post-event coverage."
+}

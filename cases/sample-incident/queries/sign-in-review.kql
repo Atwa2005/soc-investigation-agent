@@ -1,0 +1,6 @@
+// Synthetic exercise only; this template has not been run against a live tenant.
+SigninLogs
+| where TimeGenerated between (datetime(2026-10-29T09:00:00Z) .. datetime(2026-10-29T09:30:00Z))
+| where UserPrincipalName =~ "demo.user@example.invalid"
+| project TimeGenerated, UserPrincipalName, IPAddress, DeviceDetail, ResultType, RiskLevelDuringSignIn, CorrelationId
+| order by TimeGenerated asc

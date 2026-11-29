@@ -1,0 +1,2 @@
+# Core runtime uses Python's standard library only.
+# Optional EVTX support: python -m pip install -e '.[evtx]'
