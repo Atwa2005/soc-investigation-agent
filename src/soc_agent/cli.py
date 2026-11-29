@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from soc_agent.agents.orchestrator import Orchestrator
+from soc_agent.application.composition import build_case_service
 from soc_agent.case.manager import CaseManager
 from soc_agent.case.state import CaseState
 from soc_agent.config import Config
@@ -132,7 +134,8 @@ def run(args: argparse.Namespace, config: Config) -> int:
     manager = CaseManager(config.cases_root)
     memory = MemoryStore(config.db_path)
     if args.command == "init":
-        case = manager.create(args.case_id, args.title)
+        case_service = build_case_service(config)
+        case = asyncio.run(case_service.create(args.case_id, args.title))
         _json(case)
         return 0
     if args.command == "ingest":
@@ -166,7 +169,8 @@ def run(args: argparse.Namespace, config: Config) -> int:
             _json({"case_id": args.case_id, "events": parse_jsonl(path.read_text(encoding="utf-8"))})
         return 0
     if args.command == "show":
-        _json(manager.read(args.case_id))
+        case_service = build_case_service(config)
+        _json(asyncio.run(case_service.read(args.case_id)))
         return 0
     if args.command == "verify-evidence":
         case = manager.read(args.case_id)
